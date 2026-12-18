@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin Chatbot Telco</title>
+<style>
+  body { margin: 0; font-family: Arial, sans-serif; background: #F4F6F9; color: #1B2430; }
+  .kartu { background: #fff; border: 1px solid #D9DEE5; border-radius: 12px; padding: 20px; }
+  .tengah { max-width: 400px; margin: 80px auto; }
+  .lebar { max-width: 1000px; margin: 0 auto; padding: 24px; }
+  header { background: #fff; border-bottom: 1px solid #D9DEE5; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; }
+  label { display: block; font-size: 13px; color: #5A6575; margin-top: 12px; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: 10px; font: inherit; border: 1px solid #B8C0CC; border-radius: 8px; margin-top: 4px; }
+  button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid #B8C0CC; background: #fff; cursor: pointer; }
+  button.utama { background: #1F5FBF; color: #fff; border: 0; font-weight: bold; }
+  button.bahaya { color: #B3261E; }
+  td button { margin-right: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px; border-top: 1px solid #D9DEE5; vertical-align: top; }
+  .galat { color: #B3261E; font-size: 14px; margin-top: 8px; }
+  .sembunyi { display: none; }
+  .baris { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  .kiri { flex: 2 1 480px; overflow-x: auto; }
+  .kanan { flex: 1 1 280px; }
+</style>
+</head>
+<body>
+
+<section id="login" class="tengah kartu">
+  <h1>Admin Chatbot Telco</h1>
+  <label>Username <input id="user" type="text"></label>
+  <label>Kata sandi <input id="sandi" type="password"></label>
+  <p id="galat" class="galat"></p>
+  <button id="btnMasuk" class="utama">Masuk</button>
+</section>
+
+<section id="panel" class="sembunyi">
+  <header><strong>Admin Chatbot Telco</strong><button id="btnKeluar">Keluar</button></header>
+  <div class="lebar">
+    <h2>Kelola FAQ</h2>
+    <div class="baris">
+      <div class="kartu kiri">
+        <table>
+          <thead><tr><th>No</th><th>Kata kunci</th><th>Jawaban</th><th>Aksi</th></tr></thead>
+          <tbody id="isiTabel"></tbody>
+        </table>
+      </div>
+      <div class="kartu kanan">
+        <h3 id="judulForm">Tambah FAQ</h3>
+        <label>Kata kunci (pisahkan dengan koma) <input id="kata" type="text"></label>
+        <label>Jawaban <textarea id="jawaban" rows="5"></textarea></label>
+        <p id="galatForm" class="galat"></p>
+        <button id="btnSimpan" class="utama">Simpan</button>
+        <button id="btnBatal">Batal</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+let token = "";
+let editId = null;
+
+const el = id => document.getElementById(id);
+
+// Memanggil API admin dengan membawa token
+async function panggil(url, metode, data) {
+  const res = await fetch(url, {
+    method: metode,
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: data ? JSON.stringify(data) : undefined
+  });
+  if (res.status === 401) { keluar(); throw new Error("Belum login"); }
+  return res.json();
+}
+
+async function masuk() {
+  el("galat").textContent = "";
+  const res = await fetch("/api/admin/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: el("user").value, password: el("sandi").value })
+  });
+  const data = await res.json();
+  if (!res.ok) { el("galat").textContent = data.error; return; }
+  token = data.token;
+  el("login").classList.add("sembunyi");
+  el("panel").classList.remove("sembunyi");
+  muat();
+}
+
+function keluar() {
+  token = "";
+  el("panel").classList.add("sembunyi");
+  el("login").classList.remove("sembunyi");
+  el("sandi").value = "";
+}
+
+// Mengambil daftar FAQ lalu menampilkannya di tabel
+async function muat() {
+  const daftar = await panggil("/api/admin/faq", "GET");
+  const isi = el("isiTabel");
+  isi.textContent = "";
+  daftar.forEach((item, i) => {
+    const tr = document.createElement("tr");
+    [i + 1, item.kata.join(", "), item.jawaban].forEach(teks => {
+      const td = document.createElement("td");
+      td.textContent = teks;
+      tr.appendChild(td);
+    });
+    const aksi = document.createElement("td");
+    const ubah = document.createElement("button");
+    ubah.textContent = "Ubah";
+    ubah.onclick = () => mulaiUbah(item);
+    const hapus = document.createElement("button");
+    hapus.textContent = "Hapus";
+    hapus.className = "bahaya";
+    hapus.onclick = () => hapusFaq(item.id);
+    aksi.append(ubah, hapus);
+    tr.appendChild(aksi);
+    isi.appendChild(tr);
+  });
+}
+
+function mulaiUbah(item) {
+  editId = item.id;
+  el("judulForm").textContent = "Ubah FAQ";
+  el("kata").value = item.kata.join(", ");
+  el("jawaban").value = item.jawaban;
+}
+
+function batal() {
+  editId = null;
+  el("judulForm").textContent = "Tambah FAQ";
+  el("kata").value = "";
+  el("jawaban").value = "";
+  el("galatForm").textContent = "";
+}
+
+async function simpan() {
+  const kata = el("kata").value.split(",").map(s => s.trim()).filter(Boolean);
+  const jawaban = el("jawaban").value.trim();
+  if (kata.length === 0 || !jawaban) {
+    el("galatForm").textContent = "Kata kunci dan jawaban wajib diisi.";
+    return;
+  }
+  if (editId === null) {
+    await panggil("/api/admin/faq", "POST", { kata, jawaban });
+  } else {
+    await panggil("/api/admin/faq/" + editId, "PUT", { kata, jawaban });
+  }
+  batal();
+  muat();
+}
+
+async function hapusFaq(id) {
+  if (!confirm("Hapus FAQ ini?")) return;
+  await panggil("/api/admin/faq/" + id, "DELETE");
+  muat();
+}
+
+el("btnMasuk").onclick = masuk;
+el("btnKeluar").onclick = keluar;
+el("btnSimpan").onclick = simpan;
+el("btnBatal").onclick = batal;
+el("sandi").addEventListener("keydown", e => { if (e.key === "Enter") masuk(); });
+</script>
+</body>
+</html>

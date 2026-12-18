@@ -1,1 +1,16 @@
-[{ "kata": ["tes", "coba"], "jawaban": "Ini jawaban percobaan." }]
+[
+  {
+    "kata": [
+      "tes",
+      "coba",
+      "hai"
+    ],
+    "jawaban": "haloooow"
+  },
+  {
+    "kata": [
+      "sikoptel"
+    ],
+    "jawaban": "iya kenapa?"
+  }
+]
