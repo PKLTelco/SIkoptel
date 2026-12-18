@@ -1,7 +1,10 @@
 const express = require("express");
-const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
+const pool = require("./db");
 const app = express();
+const tokens = new Set();
 
 app.use(express.json());
 
@@ -46,31 +49,26 @@ app.get("/api/halo", (req, res) => {
   res.json({ pesan: "Server chatbot berjalan" });
 });
 
-app.post("/api/chat", (req, res) => {
-  const pesanKata = normalisasi(req.body.pesan || "").split(" ");
-  const faq = JSON.parse(fs.readFileSync(path.join(__dirname, "faq.json"), "utf8"));
-  
-  let jawaban = "Maaf, saya tidak mengerti pertanyaan Anda.";
+app.post("/api/chat", async (req, res) => {
+  try {
+    const pesanKata = normalisasi(req.body.pesan || "").split(" ");
+    const [baris] = await pool.query("SELECT kata, jawaban FROM faq");
 
-  for (const item of faq) {
-    if (item.kata.some(kunci => cocok(pesanKata, kunci))) {
+    let jawaban = "Maaf, saya belum mengerti pertanyaan itu. Coba tanyakan dengan kata lain.";
+
+    for (const item of baris) {
+      const daftarKata = item.kata.split(",").map(k => k.trim());
+      if (daftarKata.some(kunci => cocok(pesanKata, kunci))) {
         jawaban = item.jawaban;
         break;
+      }
     }
-}
-
-res.json ({ jawaban: jawaban });
+    res.json({ jawaban: jawaban });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Terjadi kesalahan server" });
+  }
 });
-
-const crypto = require("crypto");
-const tokens = new Set();
-
-function bacaFaq() {
-  return JSON.parse(fs.readFileSync(path.join(__dirname, "faq.json"), "utf-8"));
-}
-function simpanFaq(data) {
-  fs.writeFileSync(path.join(__dirname, "faq.json"), JSON.stringify(data, null, 2));
-}
 
 function cekLogin(req, res, next) {
   const token = (req.headers.authorization || "").replace("Bearer ", "");
@@ -78,47 +76,82 @@ function cekLogin(req, res, next) {
   next();
 }
 
-app.post("/api/admin/login", (req, res) => {
-  const { username, password } = req.body;
-  if (username === process.env.ADMIN_USER && password === process.env.ADMIN_PASS) {
+app.post("/api/admin/login", async (req, res) => {
+  try {
+    const { username, password } = req.body;
+    const [baris] = await pool.query(
+      "SELECT password_hash FROM admin WHERE username = ?", [username || ""]
+    );
+    const sah = baris.length > 0 &&
+      await bcrypt.compare(password || "", baris[0].password_hash);
+    if (!sah) return res.status(401).json({ error: "Username atau kata sandi salah" });
+
     const token = crypto.randomBytes(24).toString("hex");
     tokens.add(token);
-    return res.json({ token: token });
+    res.json({ token: token });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Terjadi kesalahan server" });
   }
-  res.status(401).json({ error: "Username atau kata sandi salah" });
 });
 
-app.get("/api/admin/faq", cekLogin, (req, res) => {
-  res.json(bacaFaq().map((item, i) => ({ id: i, ...item })));
-});
-
-app.post("/api/admin/faq", cekLogin, (req, res) => {
-  const { kata, jawaban } = req.body;
-  if (!Array.isArray(kata) || !jawaban) {
-    return res.status(400).json({ error: "kata (daftar) dan jawaban wajib diisi" });
+app.get("/api/admin/faq", cekLogin, async (req, res) => {
+  try {
+    const [baris] = await pool.query("SELECT id, kata, jawaban FROM faq ORDER BY id");
+    res.json(baris.map(b => ({
+      id: b.id,
+      kata: b.kata.split(",").map(k => k.trim()),
+      jawaban: b.jawaban
+    })));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Terjadi kesalahan server" });
   }
-  const faq = bacaFaq();
-  faq.push({ kata, jawaban });
-  simpanFaq(faq);
-  res.status(201).json({ id: faq.length - 1, kata, jawaban });
 });
 
-app.put("/api/admin/faq/:id", cekLogin, (req, res) => {
-  const faq = bacaFaq();
-  const id = Number(req.params.id);
-  if (!faq[id]) return res.status(404).json({ error: "Tidak ditemukan" });
-  faq[id] = { kata: req.body.kata, jawaban: req.body.jawaban };
-  simpanFaq(faq);
-  res.json({ id, ...faq[id] });
+app.post("/api/admin/faq", cekLogin, async (req, res) => {
+  try {
+    const { kata, jawaban } = req.body;
+    if (!Array.isArray(kata) || !jawaban) {
+      return res.status(400).json({ error: "kata (daftar) dan jawaban wajib diisi" });
+    }
+    const [hasil] = await pool.query(
+      "INSERT INTO faq (kata, jawaban) VALUES (?, ?)", [kata.join(", "), jawaban]
+    );
+    res.status(201).json({ id: hasil.insertId, kata, jawaban });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Terjadi kesalahan server" });
+  }
 });
 
-app.delete("/api/admin/faq/:id", cekLogin, (req, res) => {
-  const faq = bacaFaq();
-  const id = Number(req.params.id);
-  if (!faq[id]) return res.status(404).json({ error: "Tidak ditemukan" });
-  faq.splice(id, 1);
-  simpanFaq(faq);
-  res.json({ pesan: "Berhasil dihapus" });
+app.put("/api/admin/faq/:id", cekLogin, async (req, res) => {
+  try {
+    const { kata, jawaban } = req.body;
+    if (!Array.isArray(kata) || !jawaban) {
+      return res.status(400).json({ error: "kata (daftar) dan jawaban wajib diisi" });
+    }
+    const [hasil] = await pool.query(
+      "UPDATE faq SET kata = ?, jawaban = ? WHERE id = ?",
+      [kata.join(", "), jawaban, req.params.id]
+    );
+    if (hasil.affectedRows === 0) return res.status(404).json({ error: "Tidak ditemukan" });
+    res.json({ id: Number(req.params.id), kata, jawaban });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Terjadi kesalahan server" });
+  }
+});
+
+app.delete("/api/admin/faq/:id", cekLogin, async (req, res) => {
+  try {
+    const [hasil] = await pool.query("DELETE FROM faq WHERE id = ?", [req.params.id]);
+    if (hasil.affectedRows === 0) return res.status(404).json({ error: "Tidak ditemukan" });
+    res.json({ pesan: "Berhasil dihapus" });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Terjadi kesalahan server" });
+  }
 });
 
 app.listen(3000, () => {
